@@ -75,6 +75,22 @@ function windowStats(c: Coin, secs: number): WindowStats {
            biggestBuyShare: buySol > 0 ? biggest / buySol : 1 };
 }
 
+// Exit rule, second pass: keep the decision in one named predicate so the
+// batch loop only gathers inputs (mark ratio, peak, age, crowd flip) and the
+// thresholds above stay the single place to tune. Order matters for reading,
+// not for the result: profit first, then the hard cut, the trailing stop,
+// a flipped crowd, staleness, and finally the absolute hold cap.
+function shouldExit(ratio: number, peakRatio: number, ageSec: number, crowdFlipped: boolean): boolean {
+  return (
+    ratio >= TAKE_PROFIT ||
+    ratio <= STOP_LOSS ||
+    (peakRatio >= TRAIL_ARM && ratio <= peakRatio * TRAIL_GIVEBACK) ||
+    crowdFlipped ||
+    (ageSec >= STALE_SEC && ratio < 1.05) ||
+    ageSec >= HARD_HOLD_SEC
+  );
+}
+
 function priceAgo(c: Coin, secs: number): number {
   const target = nowT - secs;
   let best = 0;
@@ -160,13 +176,7 @@ await runBot({
       const c = coins.get(mint);
       const w60 = c ? windowStats(c, 60) : null;
       const crowdFlipped = !!w60 && w60.sellSol > 0.25 && w60.sellSol > w60.buySol * 1.6 && ratio < h.peakRatio * 0.94;
-      const exit =
-        ratio >= TAKE_PROFIT ||
-        ratio <= STOP_LOSS ||
-        (h.peakRatio >= TRAIL_ARM && ratio <= h.peakRatio * TRAIL_GIVEBACK) ||
-        crowdFlipped ||
-        (age >= STALE_SEC && ratio < 1.05) ||
-        age >= HARD_HOLD_SEC;
+      const exit = shouldExit(ratio, h.peakRatio, age, crowdFlipped);
       if (exit) {
         orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: 1500 });
         orderRoom--; free -= tx; pendingMints.add(mint);
